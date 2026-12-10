@@ -48,7 +48,7 @@ Diagnostic excerpts are previews, visibly elided after 1,024 UTF-16 units, with 
 ## Services
 
 - `linter.provider`: provided to the linter package; exposes the TODO file linter with its name, grammar scopes and `lint` function.
-- `linter.registry`: consumed to report project-wide scan results through an indie linter delegate.
+- `linter.registry`: consumed to apply the linter's path policy and report project-wide scan results through an indie linter delegate.
 - `busy-signal`: consumed to show a busy message while project scans are running.
 - `tree-view.selection`: consumed to resolve the selected files or folders for `linter-todo:lint-selected`.
 

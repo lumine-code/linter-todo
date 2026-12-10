@@ -70,18 +70,36 @@ describe("linter-todo file collection", () => {
     expect(files.has("vendor/lib.js")).toBe(false);
   });
 
-  it("applies the whole-path ignore glob", async () => {
-    const glob = `${dir.replace(/\\/g, "/")}/src/**`;
-    const files = relativize(dir, await linter.collectFiles([dir], [], glob));
+  it("lets the delegate filter files returned by the project crawl", async () => {
+    const ignored = path.join(dir, "src", "app.js");
+    const delegate = {
+      isPathIgnored: jasmine.createSpy().and.callFake((file) => file === ignored),
+    };
+    const files = relativize(dir, await linter.collectFiles([dir], [], delegate));
 
+    expect(delegate.isPathIgnored).toHaveBeenCalledWith(ignored);
     expect(files.has("index.js")).toBe(true);
     expect(files.has("src/app.js")).toBe(false);
   });
 
-  it("drops a target the ignore glob excludes outright", async () => {
-    const glob = `${dir.replace(/\\/g, "/")}/**`;
+  it("skips excluded directory and file targets before crawling", async () => {
+    const target = path.join(dir, "index.js");
+    const delegate = { isPathIgnored: jasmine.createSpy().and.returnValue(true) };
+    const crawl = spyOn(lumine.project, "crawl");
 
-    expect(await linter.collectFiles([dir], [], glob)).toEqual([]);
+    expect(await linter.collectFiles([dir, target], [], delegate)).toEqual([]);
+    expect(delegate.isPathIgnored.calls.allArgs()).toEqual([[dir], [target]]);
+    expect(crawl).not.toHaveBeenCalled();
+  });
+
+  it("preserves POSIX backslashes in path components passed to the delegate", async () => {
+    if (process.platform === "win32") return;
+    const target = path.join(dir, "source\\name.js");
+    fs.writeFileSync(target, "// TODO: explicit selection\n");
+    const delegate = { isPathIgnored: jasmine.createSpy().and.returnValue(false) };
+
+    expect(await linter.collectFiles([target], [], delegate)).toEqual([target]);
+    expect(delegate.isPathIgnored).toHaveBeenCalledWith(target);
   });
 
   it("takes an explicit file target as given", async () => {

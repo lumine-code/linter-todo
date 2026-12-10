@@ -121,9 +121,6 @@
       ]
     }
   },
-  "dependencies": {
-    "picomatch": "^4.0.7"
-  },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "eslint": "^10.16.0",

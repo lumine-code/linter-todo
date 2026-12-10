@@ -58,6 +58,22 @@ describe("TODO scan failure and keyword boundaries", () => {
     expect(messages.length).toBe(1);
     expect(messages[0].excerpt).toBe("TODO: owned meaningful message");
   });
+  it("filters selected source paths through the current registry delegate", async () => {
+    const included = path.join(directory, "included.js");
+    fs.writeFileSync(included, "// TODO: included by the linter policy\n");
+    delegate.isPathIgnored = jasmine.createSpy().and.callFake((candidate) => candidate === file);
+    const start = spyOn(require("lumine").Task, "once").and.returnValue({
+      on() {},
+      terminate() {},
+    });
+
+    await indie.runScan([{ projectPath: directory, targetPaths: [file, included] }]);
+
+    expect(delegate.isPathIgnored).toHaveBeenCalledWith(file);
+    expect(start.calls.mostRecent().args[1]).toEqual([
+      { projectPath: directory, files: [included] },
+    ]);
+  });
   it("releases scan and busy ownership after an actual crawl rejection and allows retry", async () => {
     const disposed = jasmine.createSpy("owned busy disposal");
     leases.push(
@@ -170,14 +186,21 @@ describe("TODO scan failure and keyword boundaries", () => {
   });
 
   it("retires a pending crawl when its registry delegate is replaced", async () => {
-    let finish;
-    spyOn(indie, "collectFiles").and.returnValue(new Promise((resolve) => (finish = resolve)));
+    let finish, reportPaths;
+    const crawl = spyOn(lumine.project, "crawl").and.callFake(({ didFindPaths }) => {
+      reportPaths = didFindPaths;
+      return new Promise((resolve) => (finish = resolve));
+    });
+    delegate.isPathIgnored = jasmine.createSpy().and.returnValue(false);
     const task = spyOn(require("lumine").Task, "once").and.returnValue({ on() {}, terminate() {} });
-    const scanning = indie.runScan();
+    const scanning = indie.runScan([directory, path.join(directory, "next-root")]);
     const replacement = { setAllMessages: jasmine.createSpy("replacement results") };
     indie.register(replacement, main);
-    finish([file]);
+    reportPaths([file]);
+    finish();
     await scanning;
+    expect(crawl).toHaveBeenCalledTimes(1);
+    expect(delegate.isPathIgnored.calls.allArgs()).toEqual([[directory]]);
     expect(task).not.toHaveBeenCalled();
     expect(replacement.setAllMessages).not.toHaveBeenCalled();
     expect(indie.scanning).toBe(false);
