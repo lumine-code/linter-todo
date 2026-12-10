@@ -205,4 +205,81 @@ describe("TODO scan failure and keyword boundaries", () => {
     expect(replacement.setAllMessages).not.toHaveBeenCalled();
     expect(indie.scanning).toBe(false);
   });
+
+  it("does not start a worker when availability observers replace the scan's delegate", async () => {
+    const replacement = { dispose() {}, setAllMessages: jasmine.createSpy("replacement results") };
+    const invalidate = lumine.commands.invalidateAvailability.bind(lumine.commands);
+    let replaced = false;
+    spyOn(lumine.commands, "invalidateAvailability").and.callFake((change) => {
+      if (indie.scanning && !replaced) {
+        replaced = true;
+        leases.push(
+          lumine.packages.serviceHub.provide("linter.registry", "1.0.0", () => replacement),
+        );
+      }
+      return invalidate(change);
+    });
+    const start = spyOn(require("lumine").Task, "once").and.returnValue({
+      on() {},
+      terminate() {},
+    });
+
+    await indie.runScan([{ projectPath: directory, targetPaths: [file] }]);
+
+    expect(indie.indieDelegate).toBe(replacement);
+    expect(start).not.toHaveBeenCalled();
+    expect(replacement.setAllMessages).not.toHaveBeenCalled();
+    expect(indie.scanning).toBeFalse();
+  });
+
+  it("keeps the restored delegate's scan separate from late callbacks of the retired worker", async () => {
+    const replacement = {
+      dispose: jasmine.createSpy("dispose replacement delegate"),
+      isPathIgnored: jasmine.createSpy("replacement ignore policy").and.returnValue(false),
+      setAllMessages: jasmine.createSpy("replacement results"),
+    };
+    delegate.isPathIgnored = jasmine.createSpy("original ignore policy").and.returnValue(false);
+    const replacementEdge = lumine.packages.serviceHub.provide(
+      "linter.registry",
+      "1.0.0",
+      () => replacement,
+    );
+    leases.push(replacementEdge);
+    const workers = [];
+    spyOn(require("lumine").Task, "once").and.callFake((...args) => {
+      const worker = {
+        on(_event, receive) {
+          this.receive = receive;
+        },
+        finish: args.at(-1),
+        terminate: jasmine.createSpy("terminate worker"),
+      };
+      workers.push(worker);
+      return worker;
+    });
+
+    const selection = [{ projectPath: directory, targetPaths: [file] }];
+    await indie.runScan(selection);
+    const retired = workers[0];
+    expect(replacement.isPathIgnored).toHaveBeenCalledWith(file);
+
+    replacementEdge.dispose();
+    expect(retired.terminate).toHaveBeenCalledTimes(1);
+    expect(replacement.dispose).toHaveBeenCalledTimes(1);
+    expect(indie.indieDelegate).toBe(delegate);
+    await indie.runScan(selection);
+    expect(delegate.isPathIgnored).toHaveBeenCalledWith(file);
+    const current = workers[1];
+
+    retired.receive({ messages: [{ excerpt: "obsolete" }] });
+    retired.finish();
+    expect(indie.scanning).toBeTrue();
+    expect(delegate.setAllMessages).not.toHaveBeenCalled();
+    expect(replacement.setAllMessages).not.toHaveBeenCalled();
+
+    const messages = [{ excerpt: "restored" }];
+    current.receive({ messages });
+    expect(delegate.setAllMessages).toHaveBeenCalledOnceWith(messages, { showProjectView: true });
+    expect(indie.scanning).toBeFalse();
+  });
 });

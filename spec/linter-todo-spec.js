@@ -36,6 +36,43 @@ describe("linter-todo", () => {
       expect(require("../lib/indie").indieDelegate).toBeNull();
     });
 
+    it("shares a delegate across duplicate registrar edges and restores a live predecessor", () => {
+      const pack = lumine.packages.getActivePackage("linter-todo");
+      const indie = require(path.join(pack.path, "lib", "indie"));
+      const original = indie.indieDelegate;
+      const { constructor: ServiceHub } = lumine.packages.serviceHub;
+      const hub = new ServiceHub();
+      hub.consume("linter.registry", "^1.0.0", mainModule.consumeLinterRegistry.bind(mainModule));
+      const publish = (provider) => hub.provide("linter.registry", "1.0.0", provider);
+      const earlier = { dispose: jasmine.createSpy("dispose earlier delegate") };
+      const shared = { dispose: jasmine.createSpy("dispose shared delegate") };
+      const registerShared = jasmine.createSpy("register shared provider").and.returnValue(shared);
+      try {
+        const earlierEdge = publish(() => earlier);
+        const olderDuplicate = publish(registerShared);
+        const newestEdge = publish(registerShared);
+        expect(registerShared).toHaveBeenCalledOnceWith({
+          name: "TODO/Project",
+          deleteOnOpen: true,
+        });
+
+        olderDuplicate.dispose();
+        expect(indie.indieDelegate).toBe(shared);
+        expect(shared.dispose).not.toHaveBeenCalled();
+
+        newestEdge.dispose();
+        expect(indie.indieDelegate).toBe(earlier);
+        expect(shared.dispose).toHaveBeenCalledTimes(1);
+        expect(earlier.dispose).not.toHaveBeenCalled();
+
+        earlierEdge.dispose();
+        expect(indie.indieDelegate).toBe(original);
+        expect(earlier.dispose).toHaveBeenCalledTimes(1);
+      } finally {
+        hub.clear();
+      }
+    });
+
     it("forgets busy-signal when its edge disappears", () => {
       const signal = { create() {} };
       const registration = mainModule.consumeBusySignal(signal);
