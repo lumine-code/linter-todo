@@ -96,6 +96,67 @@ describe("TODO scan failure and keyword boundaries", () => {
     expect(indie.scanning).toBe(false);
   });
 
+  it("preserves previous results, clears busy state and permits retry after a native worker exit", async () => {
+    const { Task } = require("lumine");
+    const originalStart = Task.prototype.start;
+    const start = spyOn(Task.prototype, "start").and.callFake(function () {
+      this.childProcess.kill();
+    });
+    const disposed = jasmine.createSpy("dispose busy task");
+    leases.push(
+      lumine.packages.serviceHub.provide("busy-signal", "1.0.0", {
+        create: () => ({ add() {}, dispose: disposed }),
+      }),
+    );
+    const previous = [{ excerpt: "previous result" }];
+    delegate.setAllMessages(previous, { showProjectView: true });
+    const warn = spyOn(lumine.notifications, "addWarning");
+    const selection = [{ projectPath: directory, targetPaths: [file] }];
+
+    await indie.runScan(selection);
+    await conditionPromise(() => !indie.scanning, "failed TODO worker retired");
+
+    expect(indie.task).toBeNull();
+    expect(indie.scanFiles).toBeNull();
+    expect(indie.busyProvider).toBeNull();
+    expect(disposed).toHaveBeenCalledTimes(1);
+    expect(delegate.setAllMessages.calls.allArgs()).toEqual([
+      [previous, { showProjectView: true }],
+    ]);
+    expect(warn.calls.count()).toBe(1);
+    expect(warn.calls.first().args[0]).toBe("TODO project scan failed");
+    expect(warn.calls.first().args[1].detail).toMatch(/Task process (exited|disconnected)/);
+
+    delegate.setAllMessages.calls.reset();
+    start.and.callFake(originalStart);
+    await indie.runScan(selection);
+    expect(await resultWithinDeadline()).toBe(true);
+    expect(indie.scanning).toBe(false);
+    expect(disposed).toHaveBeenCalledTimes(2);
+  });
+
+  it("releases scan state after startup throws or a started task completes without results", async () => {
+    const task = { on() {}, terminate() {} };
+    const start = spyOn(require("lumine").Task, "once").and.throwError("Task could not start");
+    const warn = spyOn(lumine.notifications, "addWarning");
+    const selection = [{ projectPath: directory, targetPaths: [file] }];
+
+    await indie.runScan(selection);
+    expect(indie.scanning).toBe(false);
+    expect(indie.task).toBeNull();
+    expect(warn.calls.mostRecent().args[1].detail).toBe("Task could not start");
+
+    start.and.returnValue(task);
+    await indie.runScan(selection);
+    start.calls.mostRecent().args.at(-1)();
+    expect(indie.scanning).toBe(false);
+    expect(indie.task).toBeNull();
+    expect(warn.calls.mostRecent().args[1].detail).toBe(
+      "The scan task finished without returning results.",
+    );
+    expect(delegate.setAllMessages).not.toHaveBeenCalled();
+  });
+
   it("disables matching when only an empty keyword is configured", async () => {
     lumine.config.set("linter-todo.keywords", [""]);
     const editor = await lumine.workspace.open(file);
@@ -233,6 +294,7 @@ describe("TODO scan failure and keyword boundaries", () => {
   });
 
   it("keeps the restored delegate's scan separate from late callbacks of the retired worker", async () => {
+    const warn = spyOn(lumine.notifications, "addWarning");
     const replacement = {
       dispose: jasmine.createSpy("dispose replacement delegate"),
       isPathIgnored: jasmine.createSpy("replacement ignore policy").and.returnValue(false),
@@ -247,10 +309,13 @@ describe("TODO scan failure and keyword boundaries", () => {
     leases.push(replacementEdge);
     const workers = [];
     spyOn(require("lumine").Task, "once").and.callFake((...args) => {
+      const callbacks = new Map();
       const worker = {
-        on(_event, receive) {
-          this.receive = receive;
+        on(event, receive) {
+          callbacks.set(event, receive);
         },
+        receive: (result) => callbacks.get("linter-todo:project-scan")(result),
+        fail: (error) => callbacks.get("task:failed")(error),
         finish: args.at(-1),
         terminate: jasmine.createSpy("terminate worker"),
       };
@@ -272,10 +337,12 @@ describe("TODO scan failure and keyword boundaries", () => {
     const current = workers[1];
 
     retired.receive({ messages: [{ excerpt: "obsolete" }] });
+    retired.fail(new Error("obsolete failure"));
     retired.finish();
     expect(indie.scanning).toBeTrue();
     expect(delegate.setAllMessages).not.toHaveBeenCalled();
     expect(replacement.setAllMessages).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
 
     const messages = [{ excerpt: "restored" }];
     current.receive({ messages });
