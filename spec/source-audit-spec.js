@@ -167,15 +167,16 @@ describe("TODO scan failure and keyword boundaries", () => {
     }
   });
 
-  it("settles an obsolete crawl rejection after the actual package retires", async () => {
-    let reject;
-    spyOn(lumine.project, "crawl").and.returnValue(
-      new Promise((resolve, failure) => (reject = failure)),
-    );
+  it("cancels the owned crawl and releases its wait before a late failure", async () => {
+    const crawl = Promise.withResolvers();
+    crawl.promise.cancel = jasmine.createSpy("cancel crawl");
+    spyOn(lumine.project, "crawl").and.returnValue(crawl.promise);
     const scanning = indie.runScan();
     await lumine.packages.deactivatePackage("linter-todo");
-    reject(new Error("Owned obsolete crawl failure"));
+    expect(crawl.promise.cancel).toHaveBeenCalledTimes(1);
     await expectAsync(scanning).toBeResolved();
+    crawl.reject(new Error("Owned obsolete crawl failure"));
+    await Promise.resolve();
     expect(indie.scanning).toBe(false);
   });
 
