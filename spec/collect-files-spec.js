@@ -108,6 +108,24 @@ describe("linter-todo file collection", () => {
     expect(await linter.collectFiles([target], [], null)).toEqual([target]);
   });
 
+  it("looks up overlapping file targets once and skips unrelated editors", async () => {
+    const file = path.join(dir, "index.js");
+    const alias = [dir, "src", "..", "index.js"].join(path.sep);
+    const unrelated = await lumine.workspace.open(path.join(dir, "src", "app.js"));
+    try {
+      const grammar = spyOn(unrelated, "getGrammar").and.callThrough();
+      const scan = spyOn(lumine.workspace, "getTextEditors").and.callThrough();
+      const lookup = spyOn(lumine.workspace, "getTextEditorsForPath").and.callThrough();
+      const pending = linter.collectFiles([file, alias, path.join(dir, "notes.bin")], [], null);
+      expect(lookup).toHaveBeenCalledOnceWith(file);
+      expect(scan).not.toHaveBeenCalled();
+      expect(grammar).not.toHaveBeenCalled();
+      expect(await pending).toEqual([file]);
+    } finally {
+      unrelated.destroy();
+    }
+  });
+
   it("skips an open file with None even when explicitly selected", async () => {
     const filePath = path.join(dir, "index.js");
     const editor = await lumine.workspace.open(filePath);

@@ -58,6 +58,24 @@ describe("TODO selected paths inside their actual project", () => {
     return { warnings, task };
   }
 
+  it("uses one project snapshot for all unique tree selections", () => {
+    const first = path.join(project, "first.js");
+    const second = path.join(project, "second.js");
+    fs.writeFileSync(first, "");
+    fs.writeFileSync(second, "");
+    edges.push(
+      lumine.packages.serviceHub.provide("tree-view.selection", "1.0.0", {
+        getSelectionSnapshot: () => ({ count: 3 }),
+        selectedPaths: () => [first, second, first],
+      }),
+    );
+    const roots = spyOn(lumine.project, "getPaths").and.callThrough();
+    expect(indie.getSelectedScanItems()).toEqual([
+      { projectPath: project, targetPaths: [first, second] },
+    ]);
+    expect(roots).toHaveBeenCalledTimes(1);
+  });
+
   for (const directory of ["..notes", "ordinary"])
     it(`scans an actual selected file in the ${directory} child directory`, async () => {
       const file = path.join(project, directory, "selected.js");

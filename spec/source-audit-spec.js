@@ -201,6 +201,27 @@ describe("TODO scan failure and keyword boundaries", () => {
     }
   });
 
+  it("cancels later roots when a collected document switches to None", async () => {
+    const editor = await lumine.workspace.open(file);
+    editor.setGrammar(lumine.grammars.grammarForScopeName("text.plain"));
+    const crawl = Promise.withResolvers();
+    const collect = spyOn(lumine.project, "crawl").and.returnValue(crawl.promise);
+    const start = spyOn(require("lumine").Task, "once");
+    try {
+      const scanning = indie.runScan([{ projectPath: directory, targetPaths: [file] }, directory]);
+      await conditionPromise(() => collect.calls.count() === 1);
+      editor.setGrammar(lumine.grammars.nullGrammar);
+      crawl.resolve();
+      await scanning;
+      expect(start).not.toHaveBeenCalled();
+      expect(indie.scanning).toBeFalse();
+      expect(indie.scanFiles).toBeNull();
+    } finally {
+      crawl.resolve();
+      editor.destroy();
+    }
+  });
+
   it("retires an outgoing project's pending crawl before it can start a scanner", async () => {
     let finish;
     spyOn(indie, "collectFiles").and.returnValue(new Promise((resolve) => (finish = resolve)));
