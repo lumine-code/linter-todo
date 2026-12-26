@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -73,9 +72,7 @@ describe("TODO scan failure and keyword boundaries", () => {
 
     await indie.runScan([{ projectPath: directory, targetPaths: [file, included] }]);
 
-    assert.ok(
-      delegate.isPathIgnored.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [file])),
-    );
+    globalThis.assertCalledWith(delegate.isPathIgnored, file);
     assert.deepEqual(start.mock.calls.at(-1).arguments[1], [
       { projectPath: directory, files: [included] },
     ]);
@@ -129,10 +126,9 @@ describe("TODO scan failure and keyword boundaries", () => {
     assert.equal(indie.scanFiles, null);
     assert.equal(indie.busyProvider, null);
     assert.equal(disposed.mock.callCount(), 1);
-    assert.deepEqual(
-      delegate.setAllMessages.mock.calls.map((call) => call.arguments),
-      [[previous, { showProjectView: true }]],
-    );
+    assert.deepEqual(globalThis.callArgs(delegate.setAllMessages), [
+      [previous, { showProjectView: true }],
+    ]);
     assert.equal(warn.mock.callCount(), 1);
     assert.equal(warn.mock.calls.at(0).arguments[0], "TODO project scan failed");
     assert.match(warn.mock.calls.at(0).arguments[1].detail, /Task process (exited|disconnected)/);
@@ -301,10 +297,7 @@ describe("TODO scan failure and keyword boundaries", () => {
     finish();
     await scanning;
     assert.equal(crawl.mock.callCount(), 1);
-    assert.deepEqual(
-      delegate.isPathIgnored.mock.calls.map((call) => call.arguments),
-      [[directory]],
-    );
+    assert.deepEqual(globalThis.callArgs(delegate.isPathIgnored), [[directory]]);
     assert.equal(task.mock.callCount(), 0);
     assert.equal(replacement.setAllMessages.mock.callCount(), 0);
     assert.equal(indie.scanning, false);
@@ -370,20 +363,14 @@ describe("TODO scan failure and keyword boundaries", () => {
     const selection = [{ projectPath: directory, targetPaths: [file] }];
     await indie.runScan(selection);
     const retired = workers[0];
-    assert.ok(
-      replacement.isPathIgnored.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [file]),
-      ),
-    );
+    globalThis.assertCalledWith(replacement.isPathIgnored, file);
 
     replacementEdge.dispose();
     assert.equal(retired.terminate.mock.callCount(), 1);
     assert.equal(replacement.dispose.mock.callCount(), 1);
     assert.equal(indie.indieDelegate, delegate);
     await indie.runScan(selection);
-    assert.ok(
-      delegate.isPathIgnored.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [file])),
-    );
+    globalThis.assertCalledWith(delegate.isPathIgnored, file);
     const current = workers[1];
 
     retired.receive({ messages: [{ excerpt: "obsolete" }] });
@@ -396,10 +383,9 @@ describe("TODO scan failure and keyword boundaries", () => {
 
     const messages = [{ excerpt: "restored" }];
     current.receive({ messages });
-    assert.deepEqual(
-      delegate.setAllMessages.mock.calls.map((call) => call.arguments),
-      [[messages, { showProjectView: true }]],
-    );
+    assert.deepEqual(globalThis.callArgs(delegate.setAllMessages), [
+      [messages, { showProjectView: true }],
+    ]);
     assert.equal(indie.scanning, false);
   });
 });

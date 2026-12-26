@@ -53,17 +53,14 @@ describe("linter-todo", () => {
         const earlierEdge = publish(() => earlier);
         const olderDuplicate = publish(registerShared);
         const newestEdge = publish(registerShared);
-        assert.deepEqual(
-          registerShared.mock.calls.map((call) => call.arguments),
+        assert.deepEqual(globalThis.callArgs(registerShared), [
           [
-            [
-              {
-                name: "TODO/Project",
-                deleteOnOpen: true,
-              },
-            ],
+            {
+              name: "TODO/Project",
+              deleteOnOpen: true,
+            },
           ],
-        );
+        ]);
 
         olderDuplicate.dispose();
         assert.equal(indie.indieDelegate, shared);
@@ -222,7 +219,7 @@ describe("linter-todo", () => {
       assert.deepEqual(await mainModule.provideLinter().lint(sourceEditor), []);
     });
 
-    it("reports nothing while no notebook view is attached", async () => {
+    it("reports nothing while no notebook view is attached", () => {
       const sourceEditor = {
         isJupyterNotebookSourceEditor: true,
         getJupyterNotebookEditors: () => [],

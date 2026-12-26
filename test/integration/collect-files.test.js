@@ -1,6 +1,5 @@
 const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -80,11 +79,7 @@ describe("linter-todo file collection", () => {
     };
     const files = relativize(dir, await linter.collectFiles([dir], [], delegate));
 
-    assert.ok(
-      delegate.isPathIgnored.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [ignored]),
-      ),
-    );
+    globalThis.assertCalledWith(delegate.isPathIgnored, ignored);
     assert.equal(files.has("index.js"), true);
     assert.equal(files.has("src/app.js"), false);
   });
@@ -95,10 +90,7 @@ describe("linter-todo file collection", () => {
     const crawl = t.mock.method(lumine.project, "crawl", () => {});
 
     assert.deepEqual(await linter.collectFiles([dir, target], [], delegate), []);
-    assert.deepEqual(
-      delegate.isPathIgnored.mock.calls.map((call) => call.arguments),
-      [[dir], [target]],
-    );
+    assert.deepEqual(globalThis.callArgs(delegate.isPathIgnored), [[dir], [target]]);
     assert.equal(crawl.mock.callCount(), 0);
   });
 
@@ -109,9 +101,7 @@ describe("linter-todo file collection", () => {
     const delegate = { isPathIgnored: t.mock.fn(() => false) };
 
     assert.deepEqual(await linter.collectFiles([target], [], delegate), [target]);
-    assert.ok(
-      delegate.isPathIgnored.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [target])),
-    );
+    globalThis.assertCalledWith(delegate.isPathIgnored, target);
   });
 
   it("takes an explicit file target as given", async () => {
@@ -129,10 +119,7 @@ describe("linter-todo file collection", () => {
       const scan = t.mock.method(lumine.workspace, "getTextEditors");
       const lookup = t.mock.method(lumine.workspace, "getTextEditorsForPath");
       const pending = linter.collectFiles([file, alias, path.join(dir, "notes.bin")], [], null);
-      assert.deepEqual(
-        lookup.mock.calls.map((call) => call.arguments),
-        [[file]],
-      );
+      assert.deepEqual(globalThis.callArgs(lookup), [[file]]);
       assert.equal(scan.mock.callCount(), 0);
       assert.equal(grammar.mock.callCount(), 0);
       assert.deepEqual(await pending, [file]);
