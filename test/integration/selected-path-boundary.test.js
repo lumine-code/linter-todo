@@ -59,11 +59,11 @@ describe("TODO selected paths inside their actual project", () => {
     tree.className = "tree-view";
     lumine.workspace.getElement().appendChild(tree);
     lumine.commands.dispatch(tree, "linter-todo:lint-selected");
-    await flushMicrotasks();
+    await conditionPromise(() => task.mock.callCount() > 0 || warnings.mock.callCount() > 0);
     return { warnings, task };
   }
 
-  it("uses one project snapshot for all unique tree selections", (t) => {
+  it("uses one project snapshot for all unique tree selections", async (t) => {
     const first = path.join(project, "first.js");
     const second = path.join(project, "second.js");
     fs.writeFileSync(first, "");
@@ -75,7 +75,7 @@ describe("TODO selected paths inside their actual project", () => {
       }),
     );
     const roots = t.mock.method(lumine.project, "getPaths");
-    assert.deepEqual(indie.getSelectedScanItems(), [
+    assert.deepEqual(await indie.getSelectedScanItems(), [
       { projectPath: project, targetPaths: [first, second] },
     ]);
     assert.equal(roots.mock.callCount(), 1);
@@ -87,9 +87,6 @@ describe("TODO selected paths inside their actual project", () => {
       const { warnings, task } = await scan(file);
       assert.equal(warnings.mock.callCount(), 0);
       assert.equal(task.mock.callCount(), 1);
-      // On the immutable source, the legal ..notes child is rejected before a
-      // worker starts; report that exact path failure without a timeout.
-      if (!task.mock.callCount()) return;
       await conditionPromise(() => delegate.setAllMessages.mock.callCount() > 0);
       await conditionPromise(() => !indie.scanning);
       const [messages] = delegate.setAllMessages.mock.calls.at(-1).arguments;

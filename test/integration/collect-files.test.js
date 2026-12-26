@@ -118,11 +118,11 @@ describe("linter-todo file collection", () => {
       const grammar = t.mock.method(unrelated, "getGrammar");
       const scan = t.mock.method(lumine.workspace, "getTextEditors");
       const lookup = t.mock.method(lumine.workspace, "getTextEditorsForPath");
-      const pending = linter.collectFiles([file, alias, path.join(dir, "notes.bin")], [], null);
+      const files = await linter.collectFiles([file, alias, path.join(dir, "notes.bin")], [], null);
       assert.deepEqual(globalThis.callArgs(lookup), [[file]]);
       assert.equal(scan.mock.callCount(), 0);
       assert.equal(grammar.mock.callCount(), 0);
-      assert.deepEqual(await pending, [file]);
+      assert.deepEqual(files, [file]);
     } finally {
       unrelated.destroy();
     }

@@ -176,11 +176,34 @@ describe("TODO scan failure and keyword boundaries", () => {
     }
   });
 
+  it("cancels before a delayed metadata lookup can launch a scanner", async (t) => {
+    const promises = require("node:fs/promises");
+    const stat = promises.stat.bind(promises);
+    const read = Promise.withResolvers();
+    const entered = Promise.withResolvers();
+    t.mock.method(promises, "stat", (target, ...args) => {
+      if (target !== file) return stat(target, ...args);
+      entered.resolve();
+      return read.promise;
+    });
+    const start = t.mock.method(require("lumine").Task, "once", () => {});
+    const pending = indie.runScan([{ projectPath: directory, targetPaths: [file] }]);
+    await entered.promise;
+    indie.cancelScan();
+    await pending;
+    read.resolve(await stat(file));
+    await Promise.resolve();
+    assert.equal(start.mock.callCount(), 0);
+    assert.equal(indie.scanning, false);
+    assert.equal(indie.scanFiles, null);
+  });
+
   it("cancels the owned crawl and releases its wait before a late failure", async (t) => {
     const crawl = Promise.withResolvers();
     crawl.promise.cancel = t.mock.fn();
-    t.mock.method(lumine.project, "crawl", () => crawl.promise);
+    const collect = t.mock.method(lumine.project, "crawl", () => crawl.promise);
     const scanning = indie.runScan();
+    await conditionPromise(() => collect.mock.callCount() === 1);
     await lumine.packages.deactivatePackage("linter-todo");
     assert.equal(crawl.promise.cancel.mock.callCount(), 1);
     await assert.doesNotReject(scanning);
@@ -291,6 +314,7 @@ describe("TODO scan failure and keyword boundaries", () => {
     const fakeTask = { on() {}, terminate() {} };
     const task = t.mock.method(require("lumine").Task, "once", () => fakeTask);
     const scanning = indie.runScan([directory, path.join(directory, "next-root")]);
+    await conditionPromise(() => crawl.mock.callCount() === 1);
     const replacement = { setAllMessages: t.mock.fn() };
     indie.register(replacement, main);
     reportPaths([file]);
