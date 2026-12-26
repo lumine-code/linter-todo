@@ -1,29 +1,34 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { Task } = require("lumine");
 
 describe("TODO selected paths inside their actual project", () => {
+  let testMocks;
+
   let root, temporary, project, priorPaths, indie, delegate, edges;
 
-  beforeEach(async () => {
-    jasmine.useRealClock();
+  beforeEach(async (t) => {
+    testMocks = t.mock;
     for (const method of ["openExternal", "openPath", "showItemInFolder", "openApplication"])
-      if (!jasmine.isSpy(lumine.shell[method])) spyOn(lumine.shell, method).and.resolveTo();
-    if (!jasmine.isSpy(lumine.application.openWindow))
-      spyOn(lumine.application, "openWindow").and.resolveTo();
+      if (typeof lumine.shell[method]?.mock?.callCount !== "function")
+        t.mock.method(lumine.shell, method, async () => {});
+    if (typeof lumine.application.openWindow?.mock?.callCount !== "function")
+      t.mock.method(lumine.application, "openWindow", async () => {});
     temporary = fs.realpathSync.native(os.tmpdir());
     root = fs.realpathSync.native(fs.mkdtempSync(path.join(temporary, "todo-path-owned-")));
     project = path.join(root, "project");
     fs.mkdirSync(project);
     priorPaths = lumine.project.getPaths();
     lumine.project.setPaths([project]);
-    jasmine.attachToDOM(lumine.workspace.getElement());
+    globalThis.attachToDOM(lumine.workspace.getElement());
     const pkg = await lumine.packages.activatePackage("linter-todo");
     indie = require(path.join(pkg.path, "lib/indie"));
     delegate = {
       dispose() {},
-      setAllMessages: jasmine.createSpy("actual selected scanner result"),
+      setAllMessages: t.mock.fn(),
     };
     edges = [lumine.packages.serviceHub.provide("linter.registry", "1.0.0", () => delegate)];
   });
@@ -48,8 +53,8 @@ describe("TODO selected paths inside their actual project", () => {
         selectedPaths: () => [file],
       }),
     );
-    const warnings = spyOn(lumine.notifications, "addWarning");
-    const task = spyOn(Task, "once").and.callThrough();
+    const warnings = testMocks.method(lumine.notifications, "addWarning", () => {});
+    const task = testMocks.method(Task, "once");
     const tree = document.createElement("div");
     tree.className = "tree-view";
     lumine.workspace.getElement().appendChild(tree);
@@ -58,7 +63,7 @@ describe("TODO selected paths inside their actual project", () => {
     return { warnings, task };
   }
 
-  it("uses one project snapshot for all unique tree selections", () => {
+  it("uses one project snapshot for all unique tree selections", (t) => {
     const first = path.join(project, "first.js");
     const second = path.join(project, "second.js");
     fs.writeFileSync(first, "");
@@ -69,34 +74,34 @@ describe("TODO selected paths inside their actual project", () => {
         selectedPaths: () => [first, second, first],
       }),
     );
-    const roots = spyOn(lumine.project, "getPaths").and.callThrough();
-    expect(indie.getSelectedScanItems()).toEqual([
+    const roots = t.mock.method(lumine.project, "getPaths");
+    assert.deepEqual(indie.getSelectedScanItems(), [
       { projectPath: project, targetPaths: [first, second] },
     ]);
-    expect(roots).toHaveBeenCalledTimes(1);
+    assert.equal(roots.mock.callCount(), 1);
   });
 
   for (const directory of ["..notes", "ordinary"])
     it(`scans an actual selected file in the ${directory} child directory`, async () => {
       const file = path.join(project, directory, "selected.js");
       const { warnings, task } = await scan(file);
-      expect(warnings).not.toHaveBeenCalled();
-      expect(task.calls.count()).toBe(1);
+      assert.equal(warnings.mock.callCount(), 0);
+      assert.equal(task.mock.callCount(), 1);
       // On the immutable source, the legal ..notes child is rejected before a
       // worker starts; report that exact path failure without a timeout.
-      if (!task.calls.count()) return;
-      await conditionPromise(() => delegate.setAllMessages.calls.count() > 0);
+      if (!task.mock.callCount()) return;
+      await conditionPromise(() => delegate.setAllMessages.mock.callCount() > 0);
       await conditionPromise(() => !indie.scanning);
-      const [messages] = delegate.setAllMessages.calls.mostRecent().args;
-      expect(messages.length).toBe(1);
-      expect(messages[0].location.file).toBe(file);
-      expect(messages[0].excerpt).toBe("TODO: actual selected path");
+      const [messages] = delegate.setAllMessages.mock.calls.at(-1).arguments;
+      assert.equal(messages.length, 1);
+      assert.equal(messages[0].location.file, file);
+      assert.equal(messages[0].excerpt, "TODO: actual selected path");
     });
 
   it("rejects an actual selected file outside the project", async () => {
     const { warnings, task } = await scan(path.join(root, "outside.js"));
-    expect(warnings).toHaveBeenCalled();
-    expect(task).not.toHaveBeenCalled();
-    expect(delegate.setAllMessages).not.toHaveBeenCalled();
+    assert.ok(warnings.mock.callCount() > 0);
+    assert.equal(task.mock.callCount(), 0);
+    assert.equal(delegate.setAllMessages.mock.callCount(), 0);
   });
 });

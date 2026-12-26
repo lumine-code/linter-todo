@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const path = require("node:path");
 const timers = require("node:timers");
 
@@ -12,8 +14,7 @@ describe("TODO syntax request cancellation", () => {
   afterEach(() => {
     lumine.grammars.syntaxExecution = execution;
   });
-  it("releases a worker readiness wait when the linter hub cancels its provider run", async () => {
-    jasmine.useRealClock();
+  it("releases a worker readiness wait when the linter hub cancels its provider run", async (t) => {
     await lumine.packages.activatePackage("language-javascript");
     const main = (await lumine.packages.activatePackage("linter-todo")).mainModule;
     const editor = lumine.workspace.buildTextEditor();
@@ -24,7 +25,7 @@ describe("TODO syntax request cancellation", () => {
       lumine.grammars.grammarForScopeName("source.js"),
     );
     const mode = editor.getBuffer().getLanguageMode();
-    expect(mode.asynchronousSyntax).toBeTrue();
+    assert.equal(mode.asynchronousSyntax, true);
     await editor.whenGrammarSettled();
     await mode.refresh();
     let release, entered, timeout;
@@ -34,7 +35,7 @@ describe("TODO syntax request cancellation", () => {
     const started = new Promise((resolve) => {
       entered = resolve;
     });
-    spyOn(mode.service, "ensureEnvironment").and.callFake(() => {
+    t.mock.method(mode.service, "ensureEnvironment", () => {
       entered();
       return gate;
     });
@@ -49,7 +50,7 @@ describe("TODO syntax request cancellation", () => {
           timeout = timers.setTimeout(() => resolve("still waiting"), 100);
         }),
       ]);
-      expect(result).toBeNull();
+      assert.equal(result, null);
     } finally {
       timers.clearTimeout(timeout);
       release();

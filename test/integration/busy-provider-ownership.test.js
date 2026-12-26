@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const path = require("node:path");
 
 describe("TODO busy-signal provider ownership", () => {
@@ -25,16 +27,16 @@ describe("TODO busy-signal provider ownership", () => {
     const first = provide();
     const second = provide(first.service);
     first.lease.dispose();
-    expect(indie.busySignal).toBe(first.service);
+    assert.equal(indie.busySignal, first.service);
     second.lease.dispose();
-    expect(indie.busySignal).toBeNull();
+    assert.equal(indie.busySignal, null);
   });
 
   it("falls back to a still-published provider when the newest edge disappears", () => {
     const first = provide();
     const second = provide();
     second.lease.dispose();
-    expect(indie.busySignal).toBe(first.service);
+    assert.equal(indie.busySignal, first.service);
   });
 
   it("does not clear a replacement activation from a retained old lease", async () => {
@@ -44,6 +46,6 @@ describe("TODO busy-signal provider ownership", () => {
     main = (await lumine.packages.activatePackage("linter-todo")).mainModule;
     provide(service);
     previous.dispose();
-    expect(indie.busySignal).toBe(service);
+    assert.equal(indie.busySignal, service);
   });
 });

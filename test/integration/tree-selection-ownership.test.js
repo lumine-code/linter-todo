@@ -1,13 +1,17 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { Task } = require("lumine");
 
 describe("TODO tree selection service ownership", () => {
+  let testMocks;
+
   let directory, temporaryRoot, firstPath, secondPath, edges, indie, main, delegate;
 
-  beforeEach(async () => {
-    jasmine.useRealClock();
+  beforeEach(async (t) => {
+    testMocks = t.mock;
     temporaryRoot = fs.realpathSync.native(os.tmpdir());
     directory = fs.realpathSync.native(
       fs.mkdtempSync(path.join(temporaryRoot, "todo-edge-owned-")),
@@ -17,13 +21,13 @@ describe("TODO tree selection service ownership", () => {
     fs.writeFileSync(firstPath, "// TODO: first selected file\n");
     fs.writeFileSync(secondPath, "// TODO: second selected file\n");
     lumine.project.setPaths([directory]);
-    jasmine.attachToDOM(lumine.workspace.getElement());
+    globalThis.attachToDOM(lumine.workspace.getElement());
     edges = [];
     main = (await lumine.packages.activatePackage("linter-todo")).mainModule;
-    indie = require("../lib/indie");
+    indie = require("../../lib/indie");
     delegate = {
-      dispose: jasmine.createSpy("dispose delegate"),
-      setAllMessages: jasmine.createSpy("publish selected TODO messages"),
+      dispose: t.mock.fn(),
+      setAllMessages: t.mock.fn(),
     };
     edges.push(lumine.packages.serviceHub.provide("linter.registry", "1.0.0", () => delegate));
   });
@@ -45,11 +49,12 @@ describe("TODO tree selection service ownership", () => {
   });
 
   function provider(filePath) {
+    const selection = [filePath];
     return {
       getSelectionSnapshot: () => ({ count: 1 }),
-      selectedPaths: jasmine.createSpy("selected paths").and.returnValue([filePath]),
-      destroy: jasmine.createSpy("borrowed provider destroy"),
-      dispose: jasmine.createSpy("borrowed provider dispose"),
+      selectedPaths: testMocks.fn(() => selection),
+      destroy: testMocks.fn(),
+      dispose: testMocks.fn(),
     };
   }
 
@@ -60,20 +65,20 @@ describe("TODO tree selection service ownership", () => {
   }
 
   async function expectSelectedWorker(filePath) {
-    const once = spyOn(Task, "once").and.callThrough();
+    const once = testMocks.method(Task, "once");
     const tree = document.createElement("div");
     tree.className = "tree-view";
     lumine.workspace.getElement().appendChild(tree);
     await lumine.commands.dispatch(tree, "linter-todo:lint-selected");
-    await conditionPromise(() => delegate.setAllMessages.calls.count() > 0);
+    await conditionPromise(() => delegate.setAllMessages.mock.callCount() > 0);
     await conditionPromise(() => !indie.scanning);
-    expect(once.calls.count()).toBe(1);
-    expect(once.calls.mostRecent().args[0]).toBe(path.join(__dirname, "../lib/scanner.js"));
-    const [messages, options] = delegate.setAllMessages.calls.mostRecent().args;
-    expect(messages.length).toBe(1);
-    expect(messages[0].location.file).toBe(filePath);
-    expect(messages[0].excerpt).toContain("selected file");
-    expect(options.showProjectView).toBe(true);
+    assert.equal(once.mock.callCount(), 1);
+    assert.equal(once.mock.calls.at(-1).arguments[0], path.join(__dirname, "../../lib/scanner.js"));
+    const [messages, options] = delegate.setAllMessages.mock.calls.at(-1).arguments;
+    assert.equal(messages.length, 1);
+    assert.equal(messages[0].location.file, filePath);
+    assert.ok(messages[0].excerpt.includes("selected file"));
+    assert.equal(options.showProjectView, true);
   }
 
   it("keeps the newer distinct provider and scans its selected file after an older edge is withdrawn", async () => {
@@ -81,15 +86,15 @@ describe("TODO tree selection service ownership", () => {
     const second = provider(secondPath);
     const firstEdge = provide(first);
     provide(second);
-    expect(indie.treeView).toBe(second);
+    assert.equal(indie.treeView, second);
     firstEdge.dispose();
-    expect(indie.treeView).toBe(second);
+    assert.equal(indie.treeView, second);
     // Fail at the ownership boundary on the original code, without waiting for
     // a worker that it never starts. The repaired path runs the actual Task.
     if (indie.treeView !== second) return;
     await expectSelectedWorker(secondPath);
-    expect(first.selectedPaths).not.toHaveBeenCalled();
-    expect(second.selectedPaths.calls.count()).toBe(1);
+    assert.equal(first.selectedPaths.mock.callCount(), 0);
+    assert.equal(second.selectedPaths.mock.callCount(), 1);
   });
 
   it("shares an identical payload until its final registration is withdrawn", async () => {
@@ -97,14 +102,14 @@ describe("TODO tree selection service ownership", () => {
     const firstEdge = provide(selection);
     const secondEdge = provide(selection);
     firstEdge.dispose();
-    expect(indie.treeView).toBe(selection);
+    assert.equal(indie.treeView, selection);
     if (indie.treeView !== selection) return;
     await expectSelectedWorker(firstPath);
-    expect(selection.selectedPaths.calls.count()).toBe(1);
+    assert.equal(selection.selectedPaths.mock.callCount(), 1);
     secondEdge.dispose();
-    expect(indie.treeView).toBeNull();
-    expect(selection.destroy).not.toHaveBeenCalled();
-    expect(selection.dispose).not.toHaveBeenCalled();
+    assert.equal(indie.treeView, null);
+    assert.equal(selection.destroy.mock.callCount(), 0);
+    assert.equal(selection.dispose.mock.callCount(), 0);
   });
 
   it("falls back to the preceding live provider and scans its own selection", async () => {
@@ -113,11 +118,11 @@ describe("TODO tree selection service ownership", () => {
     provide(first);
     const secondEdge = provide(second);
     secondEdge.dispose();
-    expect(indie.treeView).toBe(first);
+    assert.equal(indie.treeView, first);
     if (indie.treeView !== first) return;
     await expectSelectedWorker(firstPath);
-    expect(first.selectedPaths.calls.count()).toBe(1);
-    expect(second.selectedPaths).not.toHaveBeenCalled();
+    assert.equal(first.selectedPaths.mock.callCount(), 1);
+    assert.equal(second.selectedPaths.mock.callCount(), 0);
   });
 
   it("orders interleaved shared payloads by the last still-live registration", () => {
@@ -126,13 +131,13 @@ describe("TODO tree selection service ownership", () => {
     const oldest = provide(first);
     const middle = provide(second);
     const newest = provide(first);
-    expect(indie.treeView).toBe(first);
+    assert.equal(indie.treeView, first);
     newest.dispose();
-    expect(indie.treeView).toBe(second);
+    assert.equal(indie.treeView, second);
     oldest.dispose();
-    expect(indie.treeView).toBe(second);
+    assert.equal(indie.treeView, second);
     middle.dispose();
-    expect(indie.treeView).toBeNull();
+    assert.equal(indie.treeView, null);
   });
 
   it("keeps a replacement package owner when a captured old service lease is disposed", async () => {
@@ -140,25 +145,25 @@ describe("TODO tree selection service ownership", () => {
     const oldLease = main.consumeTreeViewSelection(oldSelection);
     const oldIndie = indie;
     await lumine.packages.deactivatePackage("linter-todo");
-    expect(oldIndie.treeView).toBeNull();
+    assert.equal(oldIndie.treeView, null);
     main = (await lumine.packages.activatePackage("linter-todo")).mainModule;
-    indie = require("../lib/indie");
+    indie = require("../../lib/indie");
     const current = provider(secondPath);
     provide(current);
     oldLease.dispose();
-    expect(indie.treeView).toBe(current);
-    expect(oldSelection.destroy).not.toHaveBeenCalled();
-    expect(oldSelection.dispose).not.toHaveBeenCalled();
+    assert.equal(indie.treeView, current);
+    assert.equal(oldSelection.destroy.mock.callCount(), 0);
+    assert.equal(oldSelection.dispose.mock.callCount(), 0);
     await lumine.packages.deactivatePackage("linter-todo");
-    expect(indie.treeView).toBeNull();
-    expect(current.destroy).not.toHaveBeenCalled();
-    expect(current.dispose).not.toHaveBeenCalled();
+    assert.equal(indie.treeView, null);
+    assert.equal(current.destroy.mock.callCount(), 0);
+    assert.equal(current.dispose.mock.callCount(), 0);
   });
 
   it("executes a normal selected scan through the actual worker", async () => {
     const selection = provider(firstPath);
     provide(selection);
     await expectSelectedWorker(firstPath);
-    expect(selection.selectedPaths.calls.count()).toBe(1);
+    assert.equal(selection.selectedPaths.mock.callCount(), 1);
   });
 });

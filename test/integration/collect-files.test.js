@@ -1,9 +1,12 @@
+const { describe, beforeEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
 // The module exports a singleton, not the class.
-const linter = require("../lib/indie");
+const linter = require("../../lib/indie");
 
 function buildFixture() {
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "linter-todo-crawl-")));
@@ -40,87 +43,99 @@ describe("linter-todo file collection", () => {
   it("collects the scannable files under a directory", async () => {
     const files = relativize(dir, await linter.collectFiles([dir], [], null));
 
-    expect(files.has("index.js")).toBe(true);
-    expect(files.has("src/app.js")).toBe(true);
+    assert.equal(files.has("index.js"), true);
+    assert.equal(files.has("src/app.js"), true);
   });
 
   it("skips files whose extension it cannot parse comments for", async () => {
     const files = relativize(dir, await linter.collectFiles([dir], [], null));
 
-    expect(files.has("notes.bin")).toBe(false);
+    assert.equal(files.has("notes.bin"), false);
   });
 
   it("skips VCS-ignored files by default", async () => {
     const files = relativize(dir, await linter.collectFiles([dir], [], null));
 
-    expect(files.has("build/bundle.js")).toBe(false);
+    assert.equal(files.has("build/bundle.js"), false);
   });
 
   it("includes VCS-ignored files when the setting is off", async () => {
     lumine.config.set("linter-todo.excludeVcsIgnoredPaths", false);
     const files = relativize(dir, await linter.collectFiles([dir], [], null));
 
-    expect(files.has("build/bundle.js")).toBe(true);
+    assert.equal(files.has("build/bundle.js"), true);
   });
 
   it("applies the ignored names", async () => {
     const files = relativize(dir, await linter.collectFiles([dir], ["vendor"], null));
 
-    expect(files.has("index.js")).toBe(true);
-    expect(files.has("vendor/lib.js")).toBe(false);
+    assert.equal(files.has("index.js"), true);
+    assert.equal(files.has("vendor/lib.js"), false);
   });
 
-  it("lets the delegate filter files returned by the project crawl", async () => {
+  it("lets the delegate filter files returned by the project crawl", async (t) => {
     const ignored = path.join(dir, "src", "app.js");
     const delegate = {
-      isPathIgnored: jasmine.createSpy().and.callFake((file) => file === ignored),
+      isPathIgnored: t.mock.fn((file) => file === ignored),
     };
     const files = relativize(dir, await linter.collectFiles([dir], [], delegate));
 
-    expect(delegate.isPathIgnored).toHaveBeenCalledWith(ignored);
-    expect(files.has("index.js")).toBe(true);
-    expect(files.has("src/app.js")).toBe(false);
+    assert.ok(
+      delegate.isPathIgnored.mock.calls.some((call) =>
+        isDeepStrictEqual(call.arguments, [ignored]),
+      ),
+    );
+    assert.equal(files.has("index.js"), true);
+    assert.equal(files.has("src/app.js"), false);
   });
 
-  it("skips excluded directory and file targets before crawling", async () => {
+  it("skips excluded directory and file targets before crawling", async (t) => {
     const target = path.join(dir, "index.js");
-    const delegate = { isPathIgnored: jasmine.createSpy().and.returnValue(true) };
-    const crawl = spyOn(lumine.project, "crawl");
+    const delegate = { isPathIgnored: t.mock.fn(() => true) };
+    const crawl = t.mock.method(lumine.project, "crawl", () => {});
 
-    expect(await linter.collectFiles([dir, target], [], delegate)).toEqual([]);
-    expect(delegate.isPathIgnored.calls.allArgs()).toEqual([[dir], [target]]);
-    expect(crawl).not.toHaveBeenCalled();
+    assert.deepEqual(await linter.collectFiles([dir, target], [], delegate), []);
+    assert.deepEqual(
+      delegate.isPathIgnored.mock.calls.map((call) => call.arguments),
+      [[dir], [target]],
+    );
+    assert.equal(crawl.mock.callCount(), 0);
   });
 
-  it("preserves POSIX backslashes in path components passed to the delegate", async () => {
+  it("preserves POSIX backslashes in path components passed to the delegate", async (t) => {
     if (process.platform === "win32") return;
     const target = path.join(dir, "source\\name.js");
     fs.writeFileSync(target, "// TODO: explicit selection\n");
-    const delegate = { isPathIgnored: jasmine.createSpy().and.returnValue(false) };
+    const delegate = { isPathIgnored: t.mock.fn(() => false) };
 
-    expect(await linter.collectFiles([target], [], delegate)).toEqual([target]);
-    expect(delegate.isPathIgnored).toHaveBeenCalledWith(target);
+    assert.deepEqual(await linter.collectFiles([target], [], delegate), [target]);
+    assert.ok(
+      delegate.isPathIgnored.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [target])),
+    );
   });
 
   it("takes an explicit file target as given", async () => {
     const target = path.join(dir, "build", "bundle.js");
 
-    expect(await linter.collectFiles([target], [], null)).toEqual([target]);
+    assert.deepEqual(await linter.collectFiles([target], [], null), [target]);
   });
 
-  it("looks up overlapping file targets once and skips unrelated editors", async () => {
+  it("looks up overlapping file targets once and skips unrelated editors", async (t) => {
     const file = path.join(dir, "index.js");
     const alias = [dir, "src", "..", "index.js"].join(path.sep);
     const unrelated = await lumine.workspace.open(path.join(dir, "src", "app.js"));
     try {
-      const grammar = spyOn(unrelated, "getGrammar").and.callThrough();
-      const scan = spyOn(lumine.workspace, "getTextEditors").and.callThrough();
-      const lookup = spyOn(lumine.workspace, "getTextEditorsForPath").and.callThrough();
+      const grammar = t.mock.method(unrelated, "getGrammar");
+      const scan = t.mock.method(lumine.workspace, "getTextEditors");
+      const lookup = t.mock.method(lumine.workspace, "getTextEditorsForPath");
       const pending = linter.collectFiles([file, alias, path.join(dir, "notes.bin")], [], null);
-      expect(lookup).toHaveBeenCalledOnceWith(file);
-      expect(scan).not.toHaveBeenCalled();
-      expect(grammar).not.toHaveBeenCalled();
-      expect(await pending).toEqual([file]);
+      assert.deepEqual(
+        lookup.mock.calls.map((call) => call.arguments),
+        [[file]],
+      );
+      assert.equal(scan.mock.callCount(), 0);
+      assert.equal(grammar.mock.callCount(), 0);
+      assert.deepEqual(await pending, [file]);
     } finally {
       unrelated.destroy();
     }
@@ -132,9 +147,9 @@ describe("linter-todo file collection", () => {
     const grammar = editor.getGrammar();
     try {
       editor.setGrammar(lumine.grammars.nullGrammar);
-      expect(await linter.collectFiles([filePath], [], null)).toEqual([]);
+      assert.deepEqual(await linter.collectFiles([filePath], [], null), []);
       editor.setGrammar(grammar);
-      expect(await linter.collectFiles([filePath], [], null)).toEqual([filePath]);
+      assert.deepEqual(await linter.collectFiles([filePath], [], null), [filePath]);
     } finally {
       editor.destroy();
     }
@@ -148,10 +163,10 @@ describe("linter-todo file collection", () => {
       lumine.config.set("core.customFileTypes", {
         [lumine.grammars.nullGrammar.scopeName]: ["js"],
       });
-      expect(await linter.collectFiles([filePath], [], null)).toEqual([]);
+      assert.deepEqual(await linter.collectFiles([filePath], [], null), []);
       editor = await lumine.workspace.open(filePath);
       lumine.grammars.assignGrammar(editor, lumine.grammars.grammarForScopeName("text.plain"));
-      expect(await linter.collectFiles([filePath], [], null)).toEqual([filePath]);
+      assert.deepEqual(await linter.collectFiles([filePath], [], null), [filePath]);
     } finally {
       editor?.destroy();
       if (previous === undefined) lumine.config.unset("core.customFileTypes");
@@ -160,6 +175,6 @@ describe("linter-todo file collection", () => {
   });
 
   it("ignores a target that cannot be read", async () => {
-    expect(await linter.collectFiles([path.join(dir, "nope")], [], null)).toEqual([]);
+    assert.deepEqual(await linter.collectFiles([path.join(dir, "nope")], [], null), []);
   });
 });
