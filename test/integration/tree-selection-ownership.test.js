@@ -125,6 +125,27 @@ describe("TODO tree selection service ownership", () => {
     assert.equal(second.selectedPaths.mock.callCount(), 0);
   });
 
+  it("skips a retiring selection while another consumer is still cleaning up", () => {
+    const hub = new lumine.packages.serviceHub.constructor();
+    const first = provider(firstPath);
+    const second = provider(secondPath);
+    let observed;
+    try {
+      hub.consume("tree-view.selection", "^1", (selection) => ({
+        dispose() {
+          if (selection === second) observed = indie.treeView;
+        },
+      }));
+      hub.consume("tree-view.selection", "^1", main.consumeTreeViewSelection.bind(main));
+      hub.provide("tree-view.selection", "1.0.0", first);
+      hub.provide("tree-view.selection", "1.0.0", second).dispose();
+      assert.equal(observed, first);
+      assert.equal(indie.treeView, first);
+    } finally {
+      hub.clear();
+    }
+  });
+
   it("orders interleaved shared payloads by the last still-live registration", () => {
     const first = provider(firstPath);
     const second = provider(secondPath);
